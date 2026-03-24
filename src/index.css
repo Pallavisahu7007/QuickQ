@@ -1,0 +1,85 @@
+@import "tailwindcss";
+
+
+
+@theme {
+
+  /* This is the new v4 way to define your variables */
+
+  --color-primary: #2563EB;
+
+  --color-secondary: #10B981;
+
+  --color-background: #F8FAFC;
+
+  --color-text-main: #1E293B;
+
+  --color-text-sub: #64748B;
+
+  --color-card: #FFFFFF;
+
+}
+
+
+
+@layer base {
+
+  :root {
+
+    /* We keep these for your var(--primary) logic in components */
+
+    --primary: #2563EB;
+
+    --secondary: #10B981;
+
+    --background: #F8FAFC;
+
+    --text-main: #1E293B;
+
+    --text-sub: #64748B;
+
+  }
+
+
+
+  body {
+
+    background-color: var(--background);
+
+    color: var(--text-main);
+
+    font-family: ui-sans-serif, system-ui, sans-serif;
+
+  }
+
+}
+
+
+
+@layer components {
+
+  .btn {
+
+    @apply px-5 py-2.5 rounded-xl font-semibold transition-all duration-150 flex items-center gap-2 active:scale-95;
+
+  }
+
+  .btn-primary {
+
+    @apply bg-blue-600 text-white hover:bg-blue-700 shadow-sm;
+
+  }
+
+  .btn-secondary {
+
+    @apply bg-emerald-500 text-white hover:bg-emerald-600 shadow-sm;
+
+  }
+
+  .btn-outline {
+
+    @apply bg-white text-slate-800 border border-slate-200 hover:bg-slate-50;
+
+  }
+
+}
