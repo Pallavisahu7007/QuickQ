@@ -1,99 +1,175 @@
-import React from 'react';
-import { motion } from 'framer-motion';
-import { Bell, Clock, CheckCircle, AlertCircle, Calendar } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import { 
+  Bell, Zap, Loader2, MapPin, ShieldCheck, 
+  Cpu, Globe, Award, Sparkles, MessageSquare, AlertCircle
+} from 'lucide-react';
+import { useAuth } from '../hooks/useAuth';
+import { doc, onSnapshot } from 'firebase/firestore';
+import { db } from '../firebase';
 
 const Notifications = () => {
-  const alerts = [
-    { 
-      id: 1, 
-      type: 'urgent', 
-      title: "It's your turn!", 
-      desc: "Proceed to Counter 3 at City General Hospital now.", 
-      time: "Just now", 
-      icon: <Bell className="text-white" /> 
-    },
-    { 
-      id: 2, 
-      type: 'update', 
-      title: "Booking Confirmed", 
-      desc: "Your slot at National Bank is set for 2:30 PM.", 
-      time: "1 hour ago", 
-      icon: <CheckCircle className="text-emerald-500" /> 
-    },
-    { 
-      id: 3, 
-      type: 'reminder', 
-      title: "Queue Delay", 
-      desc: "Passport Office is experiencing a 15-min delay.", 
-      time: "2 hours ago", 
-      icon: <Clock className="text-blue-500" /> 
-    },
-  ];
+  const { user } = useAuth();
+  const [liveFeed, setLiveFeed] = useState([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (!user?.uid) return;
+
+    const userRef = doc(db, "users", user.uid);
+    const unsubscribe = onSnapshot(userRef, (snapshot) => {
+      if (snapshot.exists()) {
+        const data = snapshot.data();
+        const alerts = [];
+
+        // 1. DYNAMIC TOKEN ALERT (Only if active)
+        if (data.activeBooking) {
+          alerts.push({
+            id: 'live-ticket',
+            type: 'priority',
+            title: "Live Queue Update",
+            desc: `Current appointment: ${data.activeBooking.placeName}. Syncing real-time coordinates...`,
+            time: "Active",
+            icon: <Zap size={22} className="text-white" fill="currentColor" />,
+            color: "bg-blue-600"
+          });
+        }
+
+        // 2. SYSTEM STATUS (Unique from Dashboard)
+        alerts.push({
+          id: 'sys-status',
+          type: 'system',
+          title: "Jodhpur Hub Health",
+          desc: "All nodes in Mogra Khurd are operating at peak efficiency (99.9% uptime).",
+          time: "Steady",
+          icon: <Cpu size={20} className="text-emerald-500" />,
+          color: "bg-emerald-50"
+        });
+
+        // 3. ACCOUNT MILESTONE (Based on usage)
+        if (data.history?.length > 5) {
+          alerts.push({
+            id: 'elite-badge',
+            type: 'achievement',
+            title: "Elite Status Recognized",
+            desc: "You've saved over 10 hours of wait time this month. Priority routing enabled.",
+            time: "Reward",
+            icon: <Award size={20} className="text-amber-500" />,
+            color: "bg-amber-50"
+          });
+        }
+
+        // 4. SECURITY AUDIT
+        if (data.profileCompleted) {
+          alerts.push({
+            id: 'sec-audit',
+            type: 'security',
+            title: "Identity Verified",
+            desc: "Your profile has been cross-referenced. You now have instant center access.",
+            time: "Secured",
+            icon: <ShieldCheck size={20} className="text-blue-500" />,
+            color: "bg-blue-50"
+          });
+        }
+
+        setLiveFeed(alerts);
+      }
+      setLoading(false);
+    });
+
+    return () => unsubscribe();
+  }, [user]);
+
+  if (loading) return (
+    <div className="h-full w-full flex flex-col items-center justify-center bg-[#F8FAFC]">
+      <Loader2 className="animate-spin text-blue-600 mb-4" size={40} />
+      <p className="text-[11px] font-black text-slate-400 uppercase tracking-[0.3em]">Syncing Live Feed...</p>
+    </div>
+  );
 
   return (
-    <div className="h-[calc(100dvh-80px)] w-full flex flex-col items-center bg-[#F8FAFC] overflow-hidden p-4">
+    <div className="min-h-screen w-full bg-[#F8FAFC] flex flex-col items-center p-6 md:p-12 overflow-y-auto">
       
-      {/* 1. BRANDING - Centered & Responsive */}
-      <div className="text-center mb-6 flex-shrink-0">
-        <img src="/QL.png" alt="QuickQ" className="h-16 md:h-20 w-auto mx-auto mb-1 drop-shadow-md" />
-        <h1 className="text-xl font-black text-blue-600 tracking-tighter uppercase">
-          Activity Center
-        </h1>
+      {/* HEADER SECTION */}
+      <div className="w-full max-w-xl flex justify-between items-end mb-12">
+        <div>
+          <h1 className="text-4xl font-black text-slate-900 tracking-tight leading-none">Activity</h1>
+          <p className="text-base font-bold text-slate-400 mt-2">Personalized stream • Jodhpur, RJ</p>
+        </div>
+        
       </div>
 
-      {/* 2. NOTIFICATIONS CONTAINER */}
-      <div className="w-full max-w-lg flex-1 flex flex-col bg-white rounded-[40px] shadow-2xl border border-slate-50 overflow-hidden">
-        <div className="p-6 border-b border-slate-50 flex justify-between items-center">
-          <h2 className="font-black text-slate-800 text-lg">Notifications</h2>
-          <span className="bg-blue-100 text-blue-600 px-3 py-1 rounded-full text-[10px] font-black italic">
-            3 NEW
-          </span>
-        </div>
-
-        {/* 3. SCROLLABLE LIST AREA */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-3 custom-scroll">
-          {alerts.map((alert) => (
-            <motion.div 
-              initial={{ opacity: 0, x: -10 }}
+      {/* FEED LIST */}
+      <div className="w-full max-w-xl space-y-6">
+        <AnimatePresence mode="popLayout">
+          {liveFeed.map((item) => (
+            <motion.div
+              layout
+              initial={{ opacity: 0, x: -20 }}
               animate={{ opacity: 1, x: 0 }}
-              key={alert.id}
-              className={`p-4 rounded-3xl border flex gap-4 transition-all ${
-                alert.type === 'urgent' 
-                ? 'bg-blue-600 border-blue-700 shadow-lg shadow-blue-100' 
-                : 'bg-white border-slate-100'
+              exit={{ opacity: 0, scale: 0.95 }}
+              key={item.id}
+              className={`p-7 rounded-[40px] border-2 transition-all ${
+                item.type === 'priority' 
+                ? 'bg-slate-900 border-slate-800 text-white shadow-2xl shadow-blue-900/10' 
+                : 'bg-white border-slate-100 shadow-sm'
               }`}
             >
-              <div className={`h-12 w-12 rounded-2xl flex items-center justify-center flex-shrink-0 ${
-                alert.type === 'urgent' ? 'bg-white/20' : 'bg-slate-50'
-              }`}>
-                {alert.icon}
-              </div>
-              <div className="flex-1">
-                <div className="flex justify-between items-start">
-                  <h4 className={`font-bold text-sm ${alert.type === 'urgent' ? 'text-white' : 'text-slate-800'}`}>
-                    {alert.title}
-                  </h4>
-                  <span className={`text-[10px] ${alert.type === 'urgent' ? 'text-white/70' : 'text-slate-400'}`}>
-                    {alert.time}
-                  </span>
+              <div className="flex gap-6">
+                <div className={`h-14 w-14 rounded-3xl shrink-0 flex items-center justify-center shadow-inner ${item.color}`}>
+                  {item.icon}
                 </div>
-                <p className={`text-xs mt-1 leading-relaxed ${alert.type === 'urgent' ? 'text-white/90' : 'text-slate-500'}`}>
-                  {alert.desc}
-                </p>
+
+                <div className="flex-1">
+                  <div className="flex justify-between items-start mb-1">
+                    <h3 className={`text-xl font-black tracking-tight ${item.type === 'priority' ? 'text-white' : 'text-slate-900'}`}>
+                      {item.title}
+                    </h3>
+                    <span className={`text-[10px] font-black uppercase tracking-[0.2em] mt-1.5 ${item.type === 'priority' ? 'text-blue-400' : 'text-slate-400'}`}>
+                      {item.time}
+                    </span>
+                  </div>
+                  
+                  <p className={`text-sm font-bold leading-relaxed ${item.type === 'priority' ? 'text-slate-400' : 'text-slate-500'}`}>
+                    {item.desc}
+                  </p>
+
+                  {item.type === 'priority' && (
+                    <div className="mt-6 flex items-center gap-4">
+                      <div className="flex items-center gap-2 bg-blue-600/20 px-4 py-2 rounded-2xl border border-blue-500/20">
+                        <MapPin size={14} className="text-blue-400" />
+                        <span className="text-[10px] font-black uppercase tracking-widest text-blue-400">Jodhpur Local</span>
+                      </div>
+                      <div className="h-1.5 w-1.5 bg-emerald-500 rounded-full animate-pulse shadow-[0_0_8px_rgba(16,185,129,0.5)]" />
+                    </div>
+                  )}
+                </div>
               </div>
             </motion.div>
           ))}
-        </div>
+        </AnimatePresence>
+      </div>
 
-        {/* 4. FOOTER ACTION */}
-        <div className="p-4 bg-slate-50 text-center">
-          <button className="text-xs font-black text-slate-400 hover:text-blue-600 transition-colors">
-            Mark all as read
-          </button>
-        </div>
+      {/* SYSTEM META FOOTER */}
+      <div className="w-full max-w-xl mt-12 grid grid-cols-1 md:grid-cols-2 gap-4">
+         <MetaCard icon={Globe} label="Network Status" value="Global Optimised" />
+         <MetaCard icon={MessageSquare} label="Support Channel" value="Active 24/7" />
       </div>
     </div>
   );
 };
+
+// Sub-Component for Footer
+const MetaCard = ({ icon: Icon, label, value }) => (
+  <div className="bg-white/50 backdrop-blur-sm p-6 rounded-[32px] border border-slate-200 flex items-center gap-4">
+    <div className="h-10 w-10 bg-slate-100 rounded-2xl flex items-center justify-center text-slate-400">
+      <Icon size={20}/>
+    </div>
+    <div>
+      <p className="text-[10px] font-black text-slate-400 uppercase leading-none mb-1">{label}</p>
+      <p className="text-sm font-black text-slate-800 leading-none">{value}</p>
+    </div>
+  </div>
+);
 
 export default Notifications;

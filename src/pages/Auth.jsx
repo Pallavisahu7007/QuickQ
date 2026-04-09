@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { 
   Mail, Lock, Loader2, Building2, User, 
-  Smartphone, ShieldCheck, RefreshCcw, Eye, EyeOff, ArrowLeft, Key
+  Smartphone, ShieldCheck, Eye, EyeOff, ArrowLeft, Key
 } from 'lucide-react';
 import { auth, db } from '../firebase'; 
 import { 
@@ -11,7 +11,9 @@ import {
   createUserWithEmailAndPassword, 
   GoogleAuthProvider, 
   signInWithPopup,
-  sendPasswordResetEmail
+  sendPasswordResetEmail,
+  RecaptchaVerifier,
+  signInWithPhoneNumber
 } from 'firebase/auth';
 import { doc, setDoc, getDoc } from 'firebase/firestore';
 import { useAuth } from '../hooks/useAuth';
@@ -22,7 +24,6 @@ const Auth = () => {
   const location = useLocation();
   const { requestLocation } = useAuth();
   
-  // 1. CATCH ROLE WITH PERSISTENCE
   const role = location.state?.role || sessionStorage.getItem('temp_role') || 'user'; 
   const isBusiness = role === 'business';
 
@@ -31,7 +32,6 @@ const Auth = () => {
   const [otpSent, setOtpSent] = useState(false); 
   const [showPass, setShowPass] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [resetLoading, setResetLoading] = useState(false);
   
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -39,14 +39,7 @@ const Auth = () => {
   const [displayName, setDisplayName] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
   const [otp, setOtp] = useState(''); 
-  
-  const [captchaCode, setCaptchaCode] = useState('');
-  const [captchaInput, setCaptchaInput] = useState('');
-
-  const generateCaptcha = () => {
-    const code = Math.random().toString(36).substring(2, 7).toUpperCase();
-    setCaptchaCode(code);
-  };
+  const [confirmationResult, setConfirmationResult] = useState(null);
 
   useEffect(() => {
     if (location.state?.role) {
@@ -54,8 +47,27 @@ const Auth = () => {
     } else if (!sessionStorage.getItem('temp_role')) {
       navigate('/select-role');
     }
-    generateCaptcha();
   }, [location.state, navigate]);
+
+  // --- REAL PHONE OTP: RECAPTCHA SETUP ---
+  const setupRecaptcha = () => {
+    if (!window.recaptchaVerifier) {
+      window.recaptchaVerifier = new RecaptchaVerifier(auth, 'recaptcha-container', {
+        'size': 'invisible'
+      });
+    }
+  };
+
+  // --- FORGOT PASSWORD ---
+  const handleForgotPassword = async () => {
+    if (!email) return toast.error("Enter your email first");
+    try {
+      await sendPasswordResetEmail(auth, email);
+      toast.success("Password reset link sent!");
+    } catch (error) {
+      toast.error("Error sending reset email");
+    }
+  };
 
   const handleGoogleLogin = async () => {
     setLoading(true);
@@ -89,76 +101,52 @@ const Auth = () => {
 
   const handleAuth = async (e) => {
     e.preventDefault();
-    
-    // --- PHONE FLOW LOGIC (FIXED REDIRECT) ---
-    if (usePhone) {
-      if (!otpSent) {
-        setLoading(true);
-        setTimeout(() => {
-          setOtpSent(true);
-          setLoading(false);
-          toast.success("OTP sent to " + phoneNumber);
-        }, 1200);
-        return;
-      } else {
-        setLoading(true);
-        // MOCK VERIFICATION LOGIC
-        // In real Firebase, you'd use confirmationResult.confirm(otp)
-        setTimeout(async () => {
-          try {
-             // After "Verification", we MUST check Firestore for the role
-             // For this mock, we are assuming the user already exists or we create them
-             const mockUid = "phone_user_123"; 
-             const userRef = doc(db, "users", mockUid);
-             const docSnap = await getDoc(userRef);
-
-             if (docSnap.exists()) {
-                const userRole = docSnap.data().role;
-                userRole === 'business' ? navigate('/business-dashboard') : navigate('/dashboard');
-             } else {
-                // If new phone user, save the role they selected on the previous screen
-                await setDoc(userRef, { uid: mockUid, phoneNumber, role: role });
-                isBusiness ? navigate('/business-setup') : navigate('/create-profile');
-             }
-             toast.success("Mobile Verified!");
-          } catch (err) {
-             toast.error("Role detection failed");
-          } finally {
-             setLoading(false);
-          }
-        }, 1500);
-        return;
-      }
-    }
-
-    // --- EMAIL FLOW LOGIC ---
-    if (captchaInput.trim().toUpperCase() !== captchaCode) {
-      toast.error("Invalid Captcha Code");
-      setCaptchaInput('');
-      return generateCaptcha();
-    }
-
-    if (!isLogin && password !== confirmPassword) {
-      return toast.error("Passwords do not match");
-    }
-
     setLoading(true);
+
     try {
-      if (isLogin) {
-        const res = await signInWithEmailAndPassword(auth, email, password);
-        const docSnap = await getDoc(doc(db, "users", res.user.uid));
-        const userRole = docSnap.data()?.role;
-        userRole === 'business' ? navigate('/business-dashboard') : navigate('/dashboard');
+      if (usePhone) {
+        if (!otpSent) {
+          setupRecaptcha();
+          const appVerifier = window.recaptchaVerifier;
+          const formatPhone = phoneNumber.startsWith('+') ? phoneNumber : `+91${phoneNumber}`;
+          const confirmation = await signInWithPhoneNumber(auth, formatPhone, appVerifier);
+          setConfirmationResult(confirmation);
+          setOtpSent(true);
+          toast.success("OTP sent successfully!");
+        } else {
+          const result = await confirmationResult.confirm(otp);
+          const user = result.user;
+          const userRef = doc(db, "users", user.uid);
+          const docSnap = await getDoc(userRef);
+
+          if (docSnap.exists()) {
+            const userRole = docSnap.data().role;
+            userRole === 'business' ? navigate('/business-dashboard') : navigate('/dashboard');
+          } else {
+            await setDoc(userRef, { uid: user.uid, phoneNumber, role: role, createdAt: new Date().toISOString() });
+            isBusiness ? navigate('/business-setup') : navigate('/create-profile');
+          }
+          toast.success("Login Successful!");
+        }
       } else {
-        const res = await createUserWithEmailAndPassword(auth, email, password);
-        await setDoc(doc(db, "users", res.user.uid), {
-          uid: res.user.uid,
-          fullName: displayName,
-          email,
-          role: role,
-          createdAt: new Date().toISOString()
-        });
-        isBusiness ? navigate('/business-setup') : navigate('/create-profile');
+        if (!isLogin && password !== confirmPassword) throw new Error("Passwords mismatch");
+
+        if (isLogin) {
+          const res = await signInWithEmailAndPassword(auth, email, password);
+          const docSnap = await getDoc(doc(db, "users", res.user.uid));
+          const userRole = docSnap.data()?.role;
+          userRole === 'business' ? navigate('/business-dashboard') : navigate('/dashboard');
+        } else {
+          const res = await createUserWithEmailAndPassword(auth, email, password);
+          await setDoc(doc(db, "users", res.user.uid), {
+            uid: res.user.uid,
+            fullName: displayName,
+            email,
+            role: role,
+            createdAt: new Date().toISOString()
+          });
+          isBusiness ? navigate('/business-setup') : navigate('/create-profile');
+        }
       }
       requestLocation();
     } catch (error) {
@@ -170,7 +158,11 @@ const Auth = () => {
 
   return (
     <div className={`min-h-[calc(100vh-80px)] w-full flex items-center justify-center p-6 py-12 relative overflow-y-auto transition-colors duration-1000 ${isBusiness ? 'bg-slate-900' : 'bg-slate-50'}`}>
+      {/* YOUR ORIGINAL BACKGROUND IMAGE - UNCHANGED */}
       <div className="fixed inset-0 z-0 bg-cover bg-center opacity-20 grayscale pointer-events-none" style={{ backgroundImage: "url('/que.jpg')" }} />
+      
+      {/* Hidden container for Firebase Recaptcha */}
+      <div id="recaptcha-container"></div>
 
       <motion.div 
         initial={{ opacity: 0, scale: 0.95 }}
@@ -205,18 +197,12 @@ const Auth = () => {
           <AnimatePresence mode="wait">
             {!usePhone ? (
               <motion.div key="email-fields" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="space-y-4">
-                <motion.button 
-                  type="button"
-                  onClick={handleGoogleLogin}
-                  className="w-full flex items-center justify-center gap-4 bg-white border border-slate-200 py-4 rounded-2xl font-bold text-slate-700 hover:bg-slate-50 transition-all mb-4 shadow-sm text-sm active:scale-95"
-                >
+                <button type="button" onClick={handleGoogleLogin} className="w-full flex items-center justify-center gap-4 bg-white border border-slate-200 py-4 rounded-2xl font-bold text-slate-700 hover:bg-slate-50 transition-all mb-4 shadow-sm text-sm">
                   <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/c/c1/Google_%22G%22_logo.svg/3840px-Google_%22G%22_logo.svg.png" className="w-5 h-5" alt="G" />
                   Continue with Google
-                </motion.button>
+                </button>
 
-                {!isLogin && (
-                  <Input icon={User} placeholder={isBusiness ? "Business/Org Name" : "Your Full Name"} value={displayName} onChange={setDisplayName} />
-                )}
+                {!isLogin && <Input icon={User} placeholder={isBusiness ? "Business Name" : "Full Name"} value={displayName} onChange={setDisplayName} />}
                 <Input icon={Mail} type="email" placeholder="Email Address" value={email} onChange={setEmail} />
                 
                 <div className="relative">
@@ -226,20 +212,17 @@ const Auth = () => {
                   </button>
                 </div>
 
+                {isLogin && (
+                  <div className="text-right px-2">
+                    <button type="button" onClick={handleForgotPassword} className="text-[10px] font-black text-blue-600 uppercase tracking-widest hover:underline">Forgot Password?</button>
+                  </div>
+                )}
+
                 {!isLogin && (
                   <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }}>
                     <Input icon={ShieldCheck} type="password" placeholder="Confirm Password" value={confirmPassword} onChange={setConfirmPassword} />
                   </motion.div>
                 )}
-
-                <div className="flex gap-3 pt-2">
-                  <div className="relative flex-1 h-[64px] bg-slate-900 rounded-2xl flex items-center justify-center overflow-hidden border-2 border-slate-800 shadow-inner group">
-                    <span className="relative z-10 text-2xl font-mono font-black tracking-[0.5em] text-blue-400 select-none">{captchaCode}</span>
-                    <motion.div animate={{ x: [-200, 200] }} transition={{ repeat: Infinity, duration: 3, ease: "linear" }} className="absolute inset-0 w-20 bg-gradient-to-r from-transparent via-white/5 to-transparent skew-x-12" />
-                  </div>
-                  <button type="button" onClick={generateCaptcha} className="h-[64px] w-[64px] flex items-center justify-center bg-blue-50 text-blue-600 rounded-2xl active:scale-90 transition-all"><RefreshCcw size={22} /></button>
-                  <input type="text" placeholder="Code" required maxLength={5} className="w-24 h-[64px] bg-white rounded-2xl text-center font-black border-2 border-slate-100 focus:border-blue-500 outline-none uppercase" value={captchaInput} onChange={(e) => setCaptchaInput(e.target.value)} />
-                </div>
               </motion.div>
             ) : (
               <motion.div key="phone-fields" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="space-y-4">
@@ -251,18 +234,11 @@ const Auth = () => {
                     <button type="button" onClick={() => setOtpSent(false)} className="text-[10px] font-black text-blue-600 mt-2 ml-2 uppercase tracking-widest">Change Number</button>
                   </motion.div>
                 )}
-                <p className="text-[10px] text-center text-slate-400 font-bold px-4 leading-relaxed italic">
-                  {otpSent ? "Verification code has been sent." : "Verification code will be sent shortly."}
-                </p>
               </motion.div>
             )}
           </AnimatePresence>
 
-          <button 
-            type="submit" 
-            disabled={loading}
-            className={`w-full text-white py-5 rounded-[2rem] font-black text-sm flex items-center justify-center gap-2 active:scale-95 transition-all shadow-xl mt-6 ${isBusiness ? 'bg-slate-900 shadow-slate-200' : 'bg-blue-600 shadow-blue-100'}`}
-          >
+          <button type="submit" disabled={loading} className={`w-full text-white py-5 rounded-[2rem] font-black text-sm flex items-center justify-center gap-2 active:scale-95 transition-all shadow-xl mt-6 ${isBusiness ? 'bg-slate-900 shadow-slate-200' : 'bg-blue-600 shadow-blue-100'}`}>
             {loading ? <Loader2 className="animate-spin" /> : (usePhone ? (otpSent ? 'VERIFY OTP' : 'SEND OTP') : (isLogin ? 'LOG IN' : 'CREATE ACCOUNT'))}
           </button>
         </form>
